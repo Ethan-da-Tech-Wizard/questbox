@@ -138,7 +138,7 @@ plain `rsync` + `ssh` (both already on macOS/Linux — system tools, not
 services), meant to run over the VPN tunnel above.
 
 ```
-./kloud-sync setup --peer-host 10.66.0.2 --peer-user ethan --peer-root /Users/ethan/kloud-data
+./kloud-sync setup --peer-host 10.66.0.2 --peer-user <user> --peer-root /Users/<user>/kloud-data
 ./kloud-sync now       # pushes your changes, then pulls theirs
 ./kloud-sync status    # who it's paired with, when it last ran
 ```
