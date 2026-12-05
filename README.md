@@ -7,6 +7,8 @@
 
 # Questbox
 
+[![CI](https://github.com/Ethan-da-Tech-Wizard/questbox/actions/workflows/ci.yml/badge.svg)](https://github.com/Ethan-da-Tech-Wizard/questbox/actions/workflows/ci.yml)
+
 Small self-hosted tools for tracking questions, serving personal storage, synchronizing drives, and scheduling access.
 
 **Status:** Command-line toolbox  
@@ -29,6 +31,10 @@ Small self-hosted tools for tracking questions, serving personal storage, synchr
 | [UwU_KlOuD_Storage-AsAnIndependentTool/](UwU_KlOuD_Storage-AsAnIndependentTool/) | Project-specific UwU KlOuD Storage-AsAnIndependentTool components (5 tracked entries). |
 | [docs/](docs/) | Project documentation, decisions, and reference material (5 tracked entries). |
 | [question-tracker/](question-tracker/) | Project-specific question-tracker components (3 tracked entries). |
+
+## Live Verification Proof
+
+![Real live verification of questbox](assets/live-run-screenshot.png)
 
 ## Scope and current limits
 

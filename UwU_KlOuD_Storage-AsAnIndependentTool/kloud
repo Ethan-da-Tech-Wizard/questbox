@@ -216,6 +216,7 @@ def cmd_start(args):
 
     # 8443 is the conventional alternative HTTPS port; getattr because the menu passes a bare Namespace.
     port = getattr(args, "port", None) or 8443
+    host = getattr(args, "host", None) or "127.0.0.1"
     log_path = HERE / ".kloud" / "server.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -223,7 +224,7 @@ def cmd_start(args):
     # terminal, so closing the terminal does not kill the server (it would otherwise get SIGHUP).
     with open(log_path, "ab") as logf:
         proc = subprocess.Popen(
-            [sys.executable, str(HERE / "kloud"), "serve", "--port", str(port)],
+            [sys.executable, str(HERE / "kloud"), "serve", "--host", host, "--port", str(port)],
             stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
         )
 
@@ -639,11 +640,9 @@ def cmd_menu(args):
 # without authentication (it contains no data); everything it shows comes from the authenticated
 # /api/files calls it makes with the token typed into the page. The token is kept in sessionStorage
 # (cleared when the tab closes) and sent as an Authorization header, never in a URL.
-# Known weaknesses of this page: file names are inserted into innerHTML and onclick attributes without
-# escaping, so a file name containing quotes or HTML would break the table or run script in the
-# viewer's browser; only people holding the token can create such files, but names arriving through
-# sync from another machine are also affected. Downloads are buffered in memory (blob), so very large
-# files are better fetched with curl.
+# File names are rendered with DOM textContent and click listeners (never innerHTML or inline handlers)
+# to prevent XSS from untrusted or synced file names. Downloads are buffered in memory (blob), so very
+# large files are better fetched with curl.
 INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>
@@ -675,18 +674,37 @@ document.getElementById('token').addEventListener('input', e => {
 document.getElementById('token').addEventListener('change', refresh);
 
 async function refresh() {
+  const tbody = document.getElementById('rows');
   const res = await fetch('/api/files', { headers: { Authorization: 'Bearer ' + tok() } });
-  if (!res.ok) { document.getElementById('rows').innerHTML = '<tr><td colspan=3>enter a valid token</td></tr>'; return; }
+  if (!res.ok) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 3;
+    td.textContent = 'enter a valid token';
+    tr.appendChild(td);
+    tbody.replaceChildren(tr);
+    return;
+  }
   const files = await res.json();
-  document.getElementById('rows').innerHTML = files.map(f => `
-    <tr>
-      <td>${f.name}</td>
-      <td>${(f.size/1024/1024).toFixed(2)} MB</td>
-      <td>
-        <button onclick="dl('${f.name}')">download</button>
-        <button onclick="del('${f.name}')">delete</button>
-      </td>
-    </tr>`).join('');
+  const frag = document.createDocumentFragment();
+  for (const f of files) {
+    const tr = document.createElement('tr');
+    const tdName = document.createElement('td');
+    tdName.textContent = f.name;
+    const tdSize = document.createElement('td');
+    tdSize.textContent = (f.size / 1024 / 1024).toFixed(2) + ' MB';
+    const tdActions = document.createElement('td');
+    const btnDl = document.createElement('button');
+    btnDl.textContent = 'download';
+    btnDl.addEventListener('click', () => dl(f.name));
+    const btnDel = document.createElement('button');
+    btnDel.textContent = 'delete';
+    btnDel.addEventListener('click', () => del(f.name));
+    tdActions.append(btnDl, ' ', btnDel);
+    tr.append(tdName, tdSize, tdActions);
+    frag.appendChild(tr);
+  }
+  tbody.replaceChildren(frag);
 }
 
 async function upload(file) {
@@ -776,13 +794,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _safe_path(self, name):
         """Map a URL file name to a path inside the storage root, or None if the name is not acceptable.
 
-        Path-traversal defence: the name is percent-decoded, then anything containing "/" or equal to "." or
-        ".." is refused, so the result is always a direct child of the root and `../secret` cannot escape. The
-        folder is flat by design; sub-directories are not supported. (A name with a backslash or NUL is not
-        specially handled; on POSIX a backslash is an ordinary character.)
+        Path-traversal defence: the name is percent-decoded, then anything containing "/", "\\", NUL,
+        or equal to "." or ".." is refused, so the result is always a direct child of the root and
+        `../secret` cannot escape. The folder is flat by design; sub-directories are not supported.
         """
         name = unquote(name)
-        if not name or "/" in name or name in (".", ".."):
+        if not name or "/" in name or "\\" in name or "\x00" in name or name in (".", ".."):
             return None
         return Path(self.cfg["root"]) / name
 
@@ -796,6 +813,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            )
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -817,6 +841,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -830,10 +855,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             size = p.stat().st_size
             ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            safe_disp = p.name.replace("\\", "_").replace('"', "_").replace("\r", "").replace("\n", "")
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(size))
-            self.send_header("Content-Disposition", f'attachment; filename="{p.name}"')
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_disp}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             with p.open("rb") as f:
                 # Stream in 1 MiB chunks so memory use stays constant for multi-gigabyte files.
@@ -898,12 +925,13 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 def cmd_serve(args):
     """Run the HTTP(S) server in the foreground until interrupted (used directly or by cmd_start).
 
-    Args: args.port (TCP port). Binds to 0.0.0.0 (all interfaces) so other devices can connect; restrict
-    access with the firewall or WireGuard (see the checklist).
+    Args: args.host (bind address, default 127.0.0.1; pass 0.0.0.0 explicitly for LAN/VPN access),
+    args.port (TCP port).
     """
     cfg = load_config()
     Handler.cfg = cfg
-    server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+    host = getattr(args, "host", None) or "127.0.0.1"
+    server = ThreadingHTTPServer((host, args.port), Handler)
 
     # Wrap the listening socket with TLS so the token and files are encrypted on the wire. The self-signed
     # cert gives encryption but no identity proof, hence the browser warning on first visit.
@@ -914,9 +942,9 @@ def cmd_serve(args):
         scheme = "https"
     else:
         scheme = "http"
-    print(f"kloud serving {cfg['root']} on {scheme}://0.0.0.0:{args.port}")
-    print("Reach it from another machine on the LAN with this machine's IP, e.g.:")
-    print(f"  curl -H 'Authorization: Bearer <token>' {scheme}://<this-machine-ip>:{args.port}/api/files")
+    print(f"kloud serving {cfg['root']} on {scheme}://{host}:{args.port}")
+    print("Reach it with curl, e.g.:")
+    print(f"  curl -H 'Authorization: Bearer <token>' {scheme}://{host}:{args.port}/api/files")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -937,6 +965,7 @@ def main():
     p_token.set_defaults(func=cmd_token_new)
 
     p_serve = sub.add_parser("serve", help="start the server")
+    p_serve.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1; use 0.0.0.0 for LAN/VPN)")
     p_serve.add_argument("--port", type=int, default=8443)
     p_serve.set_defaults(func=cmd_serve)
 
@@ -947,6 +976,7 @@ def main():
     p_menu.set_defaults(func=cmd_menu)
 
     p_start = sub.add_parser("start", help="start the server in the background")
+    p_start.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1; use 0.0.0.0 for LAN/VPN)")
     p_start.add_argument("--port", type=int, default=8443)
     p_start.set_defaults(func=cmd_start)
 
