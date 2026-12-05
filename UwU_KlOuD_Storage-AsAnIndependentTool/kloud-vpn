@@ -32,6 +32,7 @@ other's public key, that's the whole trust model.
 # given the new public key; the listen port is fixed per machine; IPv4/IPv6 values are not validated.
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -85,6 +86,8 @@ def cmd_init(args):
 
     Args: args.name, args.address (e.g. 10.66.0.1/24), args.listen_port (default 51820).
     """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", args.name):
+        sys.exit("Invalid machine name: use letters, digits, '.', '_' or '-' only.")
     require_wg()
     WG_DIR.mkdir(parents=True, exist_ok=True)
 

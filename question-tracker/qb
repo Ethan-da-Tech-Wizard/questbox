@@ -125,6 +125,8 @@ def get_or_create(con, table, name):
     Side effects:
         May insert one row; the caller is responsible for con.commit().
     """
+    if table not in ("categories", "tags"):
+        raise ValueError(f"Unsupported lookup table: {table}")
     # Callers pass args.category straight through; None means "no category".
     if name is None:
         return None
@@ -293,10 +295,22 @@ def cmd_untag(args):
 def cmd_link(args):
     """Make question args.child_id a follow-up of args.parent_id (sets parent_id).
 
-    Known limit: no cycle check. Linking a question under its own descendant (or to itself) creates a loop,
-    and the recursive queries in cmd_chain would then never finish. Link only older to newer threads.
+    Rejects self-links and ancestor/descendant cycles so recursive queries in cmd_chain
+    and v_chain_sizes always terminate.
     """
+    if args.child_id == args.parent_id:
+        sys.exit("Cannot link a question to itself.")
     con = connect()
+    cur_id = args.parent_id
+    visited = set()
+    while cur_id is not None:
+        if cur_id == args.child_id:
+            sys.exit(f"Cannot link #{args.child_id} under #{args.parent_id}: would create a cycle.")
+        if cur_id in visited:
+            break
+        visited.add(cur_id)
+        row = con.execute("SELECT parent_id FROM questions WHERE id = ?", (cur_id,)).fetchone()
+        cur_id = row["parent_id"] if row else None
     con.execute("UPDATE questions SET parent_id = ? WHERE id = ?", (args.parent_id, args.child_id))
     con.commit()
     print(f"#{args.child_id} linked as follow-up of #{args.parent_id}")

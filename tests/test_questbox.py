@@ -59,6 +59,21 @@ class TestQuestionTracker(unittest.TestCase):
             self.assertIn("questbox stats (2 questions total)", r_stats.stdout)
             self.assertIn("databases", r_stats.stdout)
 
+            # Cycle prevention on link
+            r_self = subprocess.run(
+                [sys.executable, str(QB), "link", "1", "1"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_self.returncode, 0)
+            self.assertIn("Cannot link a question to itself", r_self.stderr)
+
+            r_cycle = subprocess.run(
+                [sys.executable, str(QB), "link", "1", "2"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_cycle.returncode, 0)
+            self.assertIn("would create a cycle", r_cycle.stderr)
+
 
 class TestKloudCLIAndSecurity(unittest.TestCase):
     def test_all_cli_help_flags(self):
@@ -108,6 +123,22 @@ class TestKloudCLIAndSecurity(unittest.TestCase):
             check=True,
         )
         self.assertIn("127.0.0.1", res.stdout)
+
+        r_vpn = subprocess.run(
+            [sys.executable, str(KLOUD_DIR / "kloud-vpn"), "init", "--name", "../../evil", "--address", "10.66.0.1/24"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r_vpn.returncode, 0)
+        self.assertIn("Invalid machine name", r_vpn.stderr)
+
+        r_sched = subprocess.run(
+            [sys.executable, str(KLOUD_DIR / "kloud-schedule"), "install", "--interval-minutes", "0"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r_sched.returncode, 0)
+        self.assertIn("interval-minutes must be between 1 and 59", r_sched.stderr)
 
 
 if __name__ == "__main__":

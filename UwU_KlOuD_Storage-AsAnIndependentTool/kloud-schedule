@@ -27,6 +27,7 @@ every few minutes.
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from datetime import datetime, time as dtime
@@ -159,6 +160,8 @@ def cmd_install(args):
     Any earlier line with our marker is removed first, so installing twice never creates duplicates.
     Uses sys.executable so cron runs the same Python interpreter that installed it (cron has a minimal PATH).
     """
+    if not 1 <= args.interval_minutes <= 59:
+        sys.exit("interval-minutes must be between 1 and 59.")
     existing = _current_crontab()
     if existing is None:
         sys.exit(
@@ -166,7 +169,9 @@ def cmd_install(args):
             f"You can still run `{KLOUD_SCHEDULE_HINT()} run` by hand whenever you want a check."
         )
     lines = [l for l in existing.splitlines() if CRON_MARKER not in l]
-    lines.append(f"*/{args.interval_minutes} * * * * {sys.executable} {HERE / 'kloud-schedule'} run {CRON_MARKER}")
+    lines.append(
+        f"*/{args.interval_minutes} * * * * {shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'kloud-schedule'))} run {CRON_MARKER}"
+    )
     new_crontab = "\n".join(lines) + "\n"
     r = subprocess.run(["crontab", "-"], input=new_crontab, text=True)
     if r.returncode != 0:
